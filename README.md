@@ -37,6 +37,7 @@ TeslaMate 默认使用 Nominatim。国内网络下 Nominatim 可能很慢或不�
 - [兼容性](#兼容性)
 - [限制](#限制)
 - [FAQ](#faq)
+- [路线图](#路线图)
 - [贡献](#贡献)
 - [许可证](#许可证)
 
@@ -562,6 +563,19 @@ healthcheck:
 **Q：会不会删除或改写我的历史地址？**
 
 不会。工具只 `INSERT addresses` 和 `UPDATE` 三个外键列；真实 OSM 地址永远跳过，旧行保留。
+
+## 路线图
+
+`0.2.x` 只修真实环境暴露的缺陷；下一功能版本是 **v0.3.0**，主题是“可观测、可回滚、失败可恢复、地址质量”：
+
+- 写入 journal 并提供 `geocode rollback`；
+- 失败按 5m→1h→6h→24h 退避重试，境外/不在覆盖做负缓存；
+- 可选 `METRICS_ADDR` 暴露解决数、失败数、未解析数、扫描延迟和高德错误码；
+- `AMAP_POI_MODE` 控制是否使用附近 POI 名称；
+- 支持 `AMAP_KEY_FILE`、`DATABASE_PASS_FILE`；
+- 假高德 + PostgreSQL 的端到端测试。
+
+完整范围、验收标准和发布门槛见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 贡献
 
