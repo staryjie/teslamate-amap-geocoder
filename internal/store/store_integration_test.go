@@ -191,7 +191,7 @@ func TestListDrivesUnresolvedAndGet(t *testing.T) {
 	// 1: 起点 NULL；2: 起点 unknown、终点 NULL；3: 两端真实；4: 未结束。
 	d1 := mustDrive(t, s, 1, ptrInt64(pos1), ptrInt64(pos2), nil, ptrInt64(realAddr), ended)
 	d2 := mustDrive(t, s, 1, ptrInt64(pos1), ptrInt64(pos2), ptrInt64(unknownAddr), nil, ended)
-	_ = mustDrive(t, s, 1, ptrInt64(pos1), ptrInt64(pos2), ptrInt64(realAddr), ptrInt64(realAddr), ended)
+	d3 := mustDrive(t, s, 1, ptrInt64(pos1), ptrInt64(pos2), ptrInt64(realAddr), ptrInt64(realAddr), ended)
 	_ = mustDrive(t, s, 1, ptrInt64(pos1), nil, nil, nil, nil)
 
 	list, err := s.ListDrives(ctx, DriveQuery{OnlyUnresolved: true, Limit: 10})
@@ -213,13 +213,23 @@ func TestListDrivesUnresolvedAndGet(t *testing.T) {
 		t.Fatalf("起点 osm_type 不符合预期: %+v", got)
 	}
 
-	// 水位模式：d1 之后只应返回 d2（d3/d4 也 > d1，但 d3 已解析、d4 未结束）。
-	after, err := s.ListDrives(ctx, DriveQuery{AfterID: d1, Limit: 10})
+	// 水位模式：只取未解析记录时，d1 之后只剩 d2。
+	after, err := s.ListDrives(ctx, DriveQuery{AfterID: d1, OnlyUnresolved: true, Limit: 10})
 	if err != nil {
 		t.Fatalf("按水位查询失败: %v", err)
 	}
 	if len(after) != 1 || after[0].ID != d2 {
 		t.Fatalf("水位查询结果不符合预期: %+v", after)
+	}
+
+	// 不过滤未解析时，d1 之后应返回 d2、d3（d4 未结束被排除）；
+	// 这正是增量扫描要“先推进水位、再在服务层跳过真实 OSM”的原因。
+	allAfter, err := s.ListDrives(ctx, DriveQuery{AfterID: d1, Limit: 10})
+	if err != nil {
+		t.Fatalf("按水位查询全部记录失败: %v", err)
+	}
+	if len(allAfter) != 2 || allAfter[0].ID != d2 || allAfter[1].ID != d3 {
+		t.Fatalf("水位全量查询结果不符合预期: %+v", allAfter)
 	}
 }
 

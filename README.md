@@ -8,9 +8,9 @@
 [![Platform](https://img.shields.io/badge/platform-linux%2Famd64%20%7C%20linux%2Farm64-6E7681)](#构建与发布)
 [![Status](https://img.shields.io/badge/status-beta-orange)](#限制)
 
-当前版本：`0.2.0`（2026-12-02）。
+当前版本：`0.2.1`（2026-12-02）。
 
-> `0.2.0` 起启动时会先做一次全量未解析扫描，不再依赖增量水位和 48 小时窗口；同时补齐 PostgreSQL 集成测试、CI 和 MIT License。
+> `0.2.0` 起启动时会先做一次全量未解析扫描，不再依赖增量水位和 48 小时窗口；`0.2.1` 修正了集成测试中的水位断言，并补齐 PostgreSQL 集成测试、CI 和 MIT License。
 
 TeslaMate 默认使用 Nominatim。国内网络下 Nominatim 可能很慢或不可达，失败后 `drives.start_address_id`、`drives.end_address_id`、`charging_processes.address_id` 会留下 `NULL`，UI 上就是“地址空白”。
 
@@ -168,7 +168,7 @@ pg_dump -Fc -d teslamate -f teslamate-before-geocode.dump
 ```yaml
 services:
   geocode:
-    image: teslamate-amap-geocoder:0.2.0   # 替换成你的镜像地址
+    image: teslamate-amap-geocoder:0.2.1   # 替换成你的镜像地址
     restart: unless-stopped
     depends_on:
       database:
@@ -485,13 +485,13 @@ AMAP_KEY=xxx DATABASE_DSN='...' ./geocode run --dry-run
 
 ```bash
 # 单架构本地构建
-docker build --build-arg VERSION=0.2.0 -t teslamate-amap-geocoder:0.2.0 .
+docker build --build-arg VERSION=0.2.1 -t teslamate-amap-geocoder:0.2.1 .
 
 # 多架构
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=0.2.0 \
-  -t your-registry/teslamate-amap-geocoder:0.2.0 \
+  --build-arg VERSION=0.2.1 \
+  -t your-registry/teslamate-amap-geocoder:0.2.1 \
   --push .
 ```
 
@@ -500,8 +500,8 @@ docker buildx build \
 推送 `v*` 标签会触发 `.github/workflows/release.yml`：自动构建 `linux/amd64` + `linux/arm64` 镜像并推送到 GHCR，同时生成 SBOM 和 provenance。发布前先确认 CI 通过：
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 镜像基于 distroless，健康检查直接执行二进制：
