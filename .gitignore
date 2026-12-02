@@ -1,0 +1,6 @@
+.memsearch/
+*.exe
+*.test
+dist/
+.env
+.acl-recovery/

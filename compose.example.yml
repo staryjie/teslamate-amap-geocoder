@@ -1,0 +1,50 @@
+services:
+  geocode:
+    build:
+      context: .
+      args:
+        VERSION: local
+    image: teslamate-amap-geocoder:local
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_HOST: database
+      DATABASE_PORT: "5432"
+      DATABASE_USER: teslamate
+      DATABASE_PASS: ${TM_DB_PASS:?请设置 TM_DB_PASS}
+      DATABASE_NAME: teslamate
+      DATABASE_SSLMODE: disable
+
+      AMAP_KEY: ${AMAP_KEY:?请设置 AMAP_KEY（高德 Web 服务 Key）}
+      AMAP_QPS: "3"
+      AMAP_RADIUS: "1000"
+      AMAP_TIMEOUT: 8s
+
+      # fill：只补空；takeover：同时替换 osm_type='unknown' 的占位地址。
+      GEOCODE_MODE: ${GEOCODE_MODE:-fill}
+      GEOCODE_WAIT_FILL: 2m
+      GEOCODE_WAIT_TAKEOVER: 5s
+
+      MQTT_URL: tcp://mosquitto:1883
+      MQTT_TOPIC: teslamate/cars/+/state
+      RECONCILE_INTERVAL: 5m
+      FULL_SCAN_AT: "04:30"
+      BATCH_SIZE: "50"
+
+      LOG_LEVEL: info
+      LOG_FORMAT: json
+      TZ: Asia/Shanghai
+    networks:
+      - teslamate-network
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/geocode", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+networks:
+  teslamate-network:
+    external: true

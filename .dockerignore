@@ -1,0 +1,8 @@
+.git
+.gitignore
+.memsearch
+.acl-recovery
+docs
+*.exe
+*.test
+dist
