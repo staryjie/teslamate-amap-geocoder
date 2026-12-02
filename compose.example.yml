@@ -1,10 +1,6 @@
 services:
   geocode:
-    build:
-      context: .
-      args:
-        VERSION: local
-    image: teslamate-amap-geocoder:local
+    image: ghcr.io/staryjie/teslamate-amap-geocoder:0.2.1
     restart: unless-stopped
     depends_on:
       database:

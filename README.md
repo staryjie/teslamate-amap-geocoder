@@ -168,7 +168,7 @@ pg_dump -Fc -d teslamate -f teslamate-before-geocode.dump
 ```yaml
 services:
   geocode:
-    image: teslamate-amap-geocoder:0.2.1   # 替换成你的镜像地址
+    image: ghcr.io/staryjie/teslamate-amap-geocoder:0.2.1   # 或改成你自己的镜像地址
     restart: unless-stopped
     depends_on:
       database:
@@ -497,7 +497,13 @@ docker buildx build \
 
 `VERSION` 会写入二进制，`geocode version` 可直接核对。Dockerfile 已内置 `GOPROXY=https://goproxy.cn`，国内构建不需要额外配置。
 
-推送 `v*` 标签会触发 `.github/workflows/release.yml`：自动构建 `linux/amd64` + `linux/arm64` 镜像并推送到 GHCR，同时生成 SBOM 和 provenance。发布前先确认 CI 通过：
+推送 `v*` 标签会触发 `.github/workflows/release.yml`：自动构建 `linux/amd64` + `linux/arm64` 镜像并推送到 GHCR，同时生成 SBOM 和 provenance。已发布镜像可直接拉取：
+
+```bash
+docker pull ghcr.io/staryjie/teslamate-amap-geocoder:0.2.1
+```
+
+发布前先确认 CI 通过：
 
 ```bash
 git tag v0.2.1
