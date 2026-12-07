@@ -81,9 +81,7 @@ jobs:
           labels: ${{ steps.meta-acr.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_name }}
-        # 重试 3 次，每次间隔 30 秒
-        retry: 3
-        retry-delay: 30s
+        # 注意：docker/build-push-action 不支持 step 级 retry，需用 job 级或手动重试
 
       # GitHub Release（生成 changelog）
       - uses: softprops/action-gh-release@v2
