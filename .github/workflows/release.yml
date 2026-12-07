@@ -28,13 +28,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # 登录阿里云 ACR（个人版：AccessKey ID/Secret；企业版：临时密码）
-      - uses: docker/login-action@v3
+      # 登录阿里云 ACR（用临时 token，含 push/create scope）
+      - uses: aliyun/acr-login-action@master
         name: Login Aliyun ACR
         with:
-          registry: ${{ secrets.ALIYUN_ACR_REGISTRY }}
-          username: ${{ secrets.ALIYUN_ACR_USERNAME }}
-          password: ${{ secrets.ALIYUN_ACR_PASSWORD }}
+          region-id: cn-hangzhou
+          acr-instance-id: ${{ secrets.ALIYUN_ACR_INSTANCE_ID }}
+          access-key-id: ${{ secrets.ALIYUN_ACR_ACCESS_KEY_ID }}
+          access-key-secret: ${{ secrets.ALIYUN_ACR_ACCESS_KEY_SECRET }}
 
       # GHCR 标签
       - id: meta-ghcr
