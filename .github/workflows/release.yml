@@ -70,12 +70,12 @@ jobs:
           provenance: true
           sbom: true
 
-      # 推送到阿里云 ACR
+      # 推送到阿里云 ACR（先单平台排查，后续可改回 linux/amd64,linux/arm64）
       - uses: docker/build-push-action@v6
         name: Push to Aliyun ACR
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.meta-acr.outputs.tags }}
           labels: ${{ steps.meta-acr.outputs.labels }}
