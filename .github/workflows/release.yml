@@ -70,17 +70,20 @@ jobs:
           provenance: true
           sbom: true
 
-      # 推送到阿里云 ACR（先单平台排查，后续可改回 linux/amd64,linux/arm64）
+      # 推送到阿里云 ACR（加重试，排查偶发网络抖动）
       - uses: docker/build-push-action@v6
         name: Push to Aliyun ACR
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta-acr.outputs.tags }}
           labels: ${{ steps.meta-acr.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_name }}
+        # 重试 3 次，每次间隔 30 秒
+        retry: 3
+        retry-delay: 30s
 
       # GitHub Release（生成 changelog）
       - uses: softprops/action-gh-release@v2
