@@ -498,6 +498,8 @@ docker buildx build \
 
 `VERSION` 会写入二进制，`geocode version` 可直接核对。Dockerfile 已内置 `GOPROXY=https://goproxy.cn`，国内构建不需要额外配置。
 
+在另一台机器上拉代码、自建单/多架构镜像、离线传输和常见网络问题的完整步骤见 [docs/自建镜像.md](docs/自建镜像.md)。
+
 推送 `v*` 标签会触发 `.github/workflows/release.yml`：自动构建 `linux/amd64` + `linux/arm64` 镜像并推送到 GHCR，同时生成 SBOM 和 provenance。已发布镜像可直接拉取：
 
 ```bash
