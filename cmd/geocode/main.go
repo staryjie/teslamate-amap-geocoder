@@ -75,7 +75,7 @@ func usage() {
   geocode verify [--strict]    检查是否还有未解析记录
   geocode calibrate [--sample N]
                                用高德坐标转换接口校准本地算法
-  geocode healthcheck          容器健康检查
+  geocode healthcheck          只检查数据库连通性
   geocode healthcheck-http     通过 watch 的健康检查接口自检
   geocode version              打印版本
 
