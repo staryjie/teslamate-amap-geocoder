@@ -29,15 +29,24 @@ services:
       FULL_SCAN_AT: "04:30"
       BATCH_SIZE: "50"
 
+      # 健康检查 HTTP 服务。默认只监听容器内回环地址，不对外暴露端口；
+      # 需要从宿主机或另外的容器查看状态时改成 0.0.0.0:8080 并自行发布端口。
+      # 设为 off 可关闭服务（此时 healthcheck 会一直失败）。
+      HEALTH_ADDR: 127.0.0.1:8080
+      # MQTT 断开超过该时长才判定为不健康，给 Mosquitto 重启留出重连时间。
+      HEALTH_MQTT_GRACE: 2m
+
       LOG_LEVEL: info
       LOG_FORMAT: json
       TZ: Asia/Shanghai
     networks:
       - teslamate-network
     healthcheck:
-      test: ["CMD", "/usr/local/bin/geocode", "healthcheck"]
+      # 走 watch 暴露的 /readyz：数据库可用、启动扫描已完成、没有不可恢复
+      # 的高德错误/MQTT 长时间断开 才算健康。
+      test: ["CMD", "/usr/local/bin/geocode", "healthcheck-http"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
       start_period: 120s
 

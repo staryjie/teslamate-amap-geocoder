@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -28,6 +29,9 @@ type Watcher struct {
 	log    *slog.Logger
 	events chan Event
 	client mqtt.Client
+	// subscribed 只在订阅回调成功后才置 1；Connected 同时要求
+	// 连接存在且订阅成功，避免“连上了但没订阅”被当成正常。
+	subscribed atomic.Bool
 }
 
 // New 创建 watcher。
@@ -56,6 +60,7 @@ func (w *Watcher) Start(ctx context.Context) error {
 		SetCleanSession(true)
 
 	opts.SetOnConnectHandler(func(c mqtt.Client) {
+		w.subscribed.Store(false)
 		tok := c.Subscribe(w.cfg.MQTTTopic, 0, w.handle)
 		if !tok.WaitTimeout(10 * time.Second) {
 			w.log.Warn("订阅 MQTT 超时", "topic", w.cfg.MQTTTopic)
@@ -65,6 +70,7 @@ func (w *Watcher) Start(ctx context.Context) error {
 			w.log.Warn("订阅 MQTT 失败", "topic", w.cfg.MQTTTopic, "error", logging.SafeError(err))
 			return
 		}
+		w.subscribed.Store(true)
 		w.log.Info("已订阅 MQTT", "topic", w.cfg.MQTTTopic)
 	})
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
@@ -89,6 +95,14 @@ func (w *Watcher) Close() {
 	if w.client != nil && w.client.IsConnected() {
 		w.client.Disconnect(250)
 	}
+}
+
+// Connected 报告 MQTT 是否已连接且订阅成功，供健康检查使用。
+func (w *Watcher) Connected() bool {
+	if w == nil || w.client == nil {
+		return false
+	}
+	return w.client.IsConnected() && w.subscribed.Load()
 }
 
 func (w *Watcher) handle(_ mqtt.Client, msg mqtt.Message) {
