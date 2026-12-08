@@ -91,8 +91,8 @@ func writeReport(w http.ResponseWriter, c *Checker, ctx context.Context) {
 	code := http.StatusOK
 	if err != nil {
 		code = http.StatusServiceUnavailable
-		// HTTP 状态码会被 Fluentd 之类的采集端直接看到，响应体里
-		// 同样要写明原因，避免排障时只拿到一个 503。
+		// Docker 的 healthcheck 日志只保留进程输出，不会带上响应体；
+		// 把原因写进 body，配合 healthcheck-http 才能在排障时看到具体问题。
 		report.Error = err.Error()
 	}
 	// HTTP 状态码已经表达成败，响应体里的 ok 与之一致，方便一眼判断。
