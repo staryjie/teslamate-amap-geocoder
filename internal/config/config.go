@@ -55,6 +55,11 @@ type Config struct {
 	DryRun    bool
 	LogLevel  string
 	LogFormat string
+
+	// HealthAddr 是 watch 模式下健康检查 HTTP 服务的监听地址，
+	// 空字符串表示不启动。默认只监听回环地址，避免把状态暴露到容器外。
+	HealthAddr      string
+	HealthMQTTGrace time.Duration
 }
 
 var schemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
@@ -87,6 +92,8 @@ func Load(needAMap, needMQTT bool) (*Config, error) {
 		DryRun:            envBool("DRY_RUN", false),
 		LogLevel:          env("LOG_LEVEL", "info"),
 		LogFormat:         env("LOG_FORMAT", "text"),
+		HealthAddr:        env("HEALTH_ADDR", "127.0.0.1:8080"),
+		HealthMQTTGrace:   envDuration("HEALTH_MQTT_GRACE", 2*time.Minute),
 	}
 
 	cfg.DatabaseDSN = buildDSN()
@@ -125,6 +132,23 @@ func (c *Config) Validate(needAMap, needMQTT bool) error {
 	if u, err := url.Parse(c.AMapBaseURL); err != nil || u.Scheme == "" || u.Host == "" {
 		errs = append(errs, fmt.Sprintf("AMAP_BASE_URL 不合法: %q", c.AMapBaseURL))
 	}
+	if !c.HealthDisabled() {
+		// 只接受 host:port 形式；空 host 会监听所有网卡，这里明确禁止，
+		// 需要监听全部网卡时写 0.0.0.0:8080 显式表达意图。
+		if host, port, err := net.SplitHostPort(c.HealthAddr); err != nil {
+			errs = append(errs, fmt.Sprintf("HEALTH_ADDR 必须形如 127.0.0.1:8080，当前为 %q", c.HealthAddr))
+		} else {
+			if host == "" {
+				errs = append(errs, "HEALTH_ADDR 不允许省略主机名，请写 127.0.0.1:8080 或 0.0.0.0:8080")
+			}
+			if n, err := strconv.Atoi(port); err != nil || n <= 0 || n > 65535 {
+				errs = append(errs, fmt.Sprintf("HEALTH_ADDR 端口不合法: %q", port))
+			}
+		}
+	}
+	if c.HealthMQTTGrace <= 0 {
+		errs = append(errs, "HEALTH_MQTT_GRACE 必须大于 0")
+	}
 	if needAMap && strings.TrimSpace(c.AMapKey) == "" {
 		errs = append(errs, "缺少 AMAP_KEY（必须是高德“Web服务”类型的 Key）")
 	}
@@ -136,6 +160,16 @@ func (c *Config) Validate(needAMap, needMQTT bool) error {
 		return fmt.Errorf("配置错误：%s", strings.Join(errs, "；"))
 	}
 	return nil
+}
+
+// HealthDisabled 报告是否关闭了健康检查服务。空值或 off 都视为关闭，
+// 便于在不需要 healthcheck 的场景（例如一次性 run）里彻底关掉。
+func (c *Config) HealthDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(c.HealthAddr)) {
+	case "", "off", "none", "false", "0":
+		return true
+	}
+	return false
 }
 
 // IsTakeover 报告是否处于接管模式。

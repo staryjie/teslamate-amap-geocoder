@@ -320,6 +320,13 @@ MQTT 只是低延迟触发器；MQTT 不可用时，程序仍靠定期对账工�
 | `LOG_FORMAT` | `text` | `text` 或 `json` |
 | `TZ` | 容器默认 | 例如 `Asia/Shanghai` |
 
+### 健康检查
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HEALTH_ADDR` | `127.0.0.1:8080` | `watch` 的健康检查监听地址；`off` 关闭 |
+| `HEALTH_MQTT_GRACE` | `2m` | MQTT 断开超过该时长才判不健康 |
+
 ## 命令
 
 | 命令 | 作用 |
@@ -332,7 +339,9 @@ MQTT 只是低延迟触发器；MQTT 不可用时，程序仍靠定期对账工�
 | `geocode verify` | 检查是否还有未解析引用 |
 | `geocode verify --strict` | 还有未解析引用时返回非 0 |
 | `geocode calibrate --sample 20` | 抽样校验 WGS84 → GCJ02 转换 |
-| `geocode healthcheck` | Docker healthcheck 用 |
+| `geocode watch --no-health` | 常驻，但不启动健康检查 HTTP 服务 |
+| `geocode healthcheck` | 只测数据库连通性的轻量自检 |
+| `geocode healthcheck-http` | 通过 `watch` 的 `/readyz` 做容器健康检查 |
 | `geocode version` | 打印版本 |
 
 ## 设计要点
@@ -389,6 +398,32 @@ WGS-84 → GCJ-02 → location=经度,纬度
 - 外键更新用 `is not distinct from` CAS：只有读取时的旧值仍然成立才写；
 - `pg_try_advisory_lock(hashtext('teslamate-amap-geocoder'))`：同一数据库只允许一个实例写；
 - 不删除任何行：旧 OSM 地址会变成孤儿行，保留用于回滚。
+
+### 健康检查
+
+`watch` 会在 `HEALTH_ADDR`（默认 `127.0.0.1:8080`，不对外发布端口）上提供三个只读接口：
+
+| 路径 | 判断依据 | 典型用途 |
+| --- | --- | --- |
+| `/livez`、`/healthz` | 只有进程级状态，不访问数据库 | 判断进程是否卡死 |
+| `/readyz` | 额外执行一次 `select 1` | Docker `healthcheck` 用 |
+
+两者都要求：启动全量扫描已经成功执行过、并且没有未恢复的违规项。违规项只有这几类：
+
+| 来源 | 触发条件 | 是否自动恢复 |
+| --- | --- | --- |
+| `lock` | 另一个实例已持有运行锁 | 否，通常说明部署了重复实例 |
+| `mqtt` | 配置了 MQTT 但断开超过 `HEALTH_MQTT_GRACE` | 是，重新连上后自动清除 |
+| `fatal` | 高德返回 Key 无效、权限不足等不可恢复错误 | 是，下次处理成功或配额恢复后清除 |
+| `config` | `AMAP_CALIBRATE_STRICT=true` 时校准失败 | 否，需要人工处理 |
+
+刻意**不**作为不健康条件的情况：
+
+- 数据库临时断连（连接池会自行重连，重启容器并不能解决问题）；
+- 高德当日配额耗尽（`10003`，次日自动恢复）；
+- 单个地址解析失败（会记录到 `geocode.failures`，按间隔重试）。
+
+只有把不可恢复的问题报出来，`docker compose` 的自动重启才不会陷入无意义的重启循环。
 
 ## 安全与回滚
 
@@ -517,7 +552,11 @@ git push origin v0.2.1
 
 ```yaml
 healthcheck:
-  test: ["CMD", "/usr/local/bin/geocode", "healthcheck"]
+  test: ["CMD", "/usr/local/bin/geocode", "healthcheck-http"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 120s
 ```
 
 ## 兼容性

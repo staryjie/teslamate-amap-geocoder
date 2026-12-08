@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/staryjie/teslamate-amap-geocoder/internal/amap"
 	"github.com/staryjie/teslamate-amap-geocoder/internal/config"
+	"github.com/staryjie/teslamate-amap-geocoder/internal/health"
 	"github.com/staryjie/teslamate-amap-geocoder/internal/logging"
 	"github.com/staryjie/teslamate-amap-geocoder/internal/service"
 	"github.com/staryjie/teslamate-amap-geocoder/internal/store"
@@ -44,6 +46,8 @@ func main() {
 		err = cmdCalibrate(ctx, os.Args[2:])
 	case "healthcheck":
 		err = cmdHealthcheck(ctx)
+	case "healthcheck-http":
+		err = cmdHealthcheckHTTP(ctx)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -72,6 +76,7 @@ func usage() {
   geocode calibrate [--sample N]
                                用高德坐标转换接口校准本地算法
   geocode healthcheck          容器健康检查
+  geocode healthcheck-http     通过 watch 的健康检查接口自检
   geocode version              打印版本
 
 环境变量见 README.md。
@@ -154,6 +159,7 @@ func cmdRun(ctx context.Context, args []string) error {
 func cmdWatch(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("watch", flag.ExitOnError)
 	dry := fs.Bool("dry-run", false, "只统计，不写数据库")
+	noHealth := fs.Bool("no-health", false, "不启动健康检查 HTTP 服务")
 	_ = fs.Parse(args)
 
 	cfg, st, log, err := setup(ctx, true, true)
@@ -165,11 +171,35 @@ func cmdWatch(ctx context.Context, args []string) error {
 	if *dry {
 		cfg.DryRun = true
 	}
+	if *noHealth {
+		cfg.HealthAddr = "off"
+	}
+
+	started := time.Now()
+	// 外部服务的临时故障（数据库断连、MQTT 重连）不改变健康状态，
+	// 只有不可恢复的问题才登记为违规，避免引发无意义的重启。
+	healthTracker := health.New(cfg.HealthMQTTGrace)
+	// 健康检查服务尽早启动：容器在等待数据库/迁移期间也能被探测到，
+	// 此时 /livez 正常、/readyz 报告“启动扫描尚未完成”。
+	healthSrv := startHealthServer(ctx, cfg, st, log, healthTracker, started, version)
+	if healthSrv != nil {
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = healthSrv.Shutdown(shutdownCtx)
+		}()
+	}
+
 	if !cfg.DryRun {
 		if err := st.EnsureState(ctx); err != nil {
 			return err
 		}
 		if err := st.TryLock(ctx); err != nil {
+			if errors.Is(err, store.ErrLocked) {
+				// 同一数据库只允许一个实例干活。这不是故障而是配置问题，
+				// 直接标记不健康并退出，让编排器显式暴露冲突而不是假装正常。
+				healthTracker.SetViolation(health.SourceLock, err.Error(), false)
+			}
 			return err
 		}
 		defer st.Unlock(ctx)
@@ -181,6 +211,7 @@ func cmdWatch(ctx context.Context, args []string) error {
 		report, err := svc.Calibrate(ctx, cfg.CalibrateSample)
 		if err != nil {
 			if cfg.CalibrateStrict {
+				healthTracker.SetViolation(health.SourceConfig, "坐标校准失败: "+logging.SafeError(err), false)
 				return err
 			}
 			log.Warn("坐标校准失败，继续使用本地算法", "error", logging.SafeError(err))
@@ -199,11 +230,14 @@ func cmdWatch(ctx context.Context, args []string) error {
 	w := watcher.New(cfg, log)
 	if err := w.Start(ctx); err != nil {
 		log.Warn("MQTT 不可用，改为仅定期对账", "error", logging.SafeError(err))
+		// Start 失败后 paho 仍会按 ConnectRetry 自动重连，watchMQTT 会在
+		// 连上后自动清除状态，所以这里不需要设“永不恢复”的标记。
 		events = make(chan watcher.Event)
 	} else {
 		defer w.Close()
 		events = w.Events()
 	}
+	go watchMQTT(ctx, w, healthTracker, cfg.HealthMQTTGrace, log)
 
 	log.Info("开始启动扫描", "mode", cfg.Mode)
 	// 启动时先做一次“所有未解析记录”的全量扫描，而不是只看水位之后
@@ -214,6 +248,8 @@ func cmdWatch(ctx context.Context, args []string) error {
 	if err != nil {
 		log.Warn("启动全量扫描失败", "error", logging.SafeError(err))
 	} else {
+		healthTracker.MarkStarted()
+		markHealthWork(healthTracker, startStats)
 		log.Info("启动全量扫描完成",
 			"drives", startStats.Drives,
 			"charging", startStats.Charging,
@@ -228,6 +264,7 @@ func cmdWatch(ctx context.Context, args []string) error {
 	if recentStats, err := svc.RunRecent(ctx); err != nil {
 		log.Warn("启动近期扫描失败", "error", logging.SafeError(err))
 	} else {
+		markHealthWork(healthTracker, recentStats)
 		log.Info("启动近期扫描完成",
 			"resolved", recentStats.Resolved,
 			"cached", recentStats.Cached,
@@ -245,6 +282,9 @@ func cmdWatch(ctx context.Context, args []string) error {
 			return fatal
 		}
 	}
+	// 启动扫描期间遇到不可恢复错误（例如 Key 无效）时，watch 会继续
+	// 等待配额恢复；把原因留给健康检查，方便从容器外定位。
+	noteFatal(healthTracker, startStats)
 
 	reconcile := time.NewTicker(cfg.ReconcileInterval)
 	defer reconcile.Stop()
@@ -284,6 +324,8 @@ func cmdWatch(ctx context.Context, args []string) error {
 			} else if driveID > 0 {
 				if err := svc.ProcessDrive(ctx, driveID); err != nil {
 					log.Warn("处理行程失败", "drive_id", driveID, "error", logging.SafeError(err))
+				} else {
+					healthTracker.MarkWork()
 				}
 			}
 
@@ -293,6 +335,8 @@ func cmdWatch(ctx context.Context, args []string) error {
 			} else if chargingID > 0 {
 				if err := svc.ProcessCharging(ctx, chargingID); err != nil {
 					log.Warn("处理充电失败", "charging_id", chargingID, "error", logging.SafeError(err))
+				} else {
+					healthTracker.MarkWork()
 				}
 			}
 
@@ -300,14 +344,18 @@ func cmdWatch(ctx context.Context, args []string) error {
 			if err := runIncremental(ctx, svc, st, log); err != nil {
 				log.Warn("增量对账失败", "error", logging.SafeError(err))
 			}
-			if _, err := svc.RunRecent(ctx); err != nil {
+			if recentStats, err := svc.RunRecent(ctx); err != nil {
 				log.Warn("近期对账失败", "error", logging.SafeError(err))
+			} else {
+				markHealthWork(healthTracker, recentStats)
 			}
 
 		case <-fullTimer.C:
 			log.Info("开始每日全量未解析扫描")
-			if _, err := svc.RunAll(ctx, 0); err != nil {
+			if fullStats, err := svc.RunAll(ctx, 0); err != nil {
 				log.Warn("全量扫描失败", "error", logging.SafeError(err))
+			} else {
+				markHealthWork(healthTracker, fullStats)
 			}
 			fullTimer.Reset(time.Until(nextDaily(hour, minute)))
 		}
@@ -315,6 +363,8 @@ func cmdWatch(ctx context.Context, args []string) error {
 		if fatal := svc.Fatal(); fatal != nil {
 			log.Error("遇到不可恢复错误，停止处理", "error", logging.SafeError(fatal))
 			if amap.IsQuotaExceeded(fatal) {
+				// 配额耗尽是可预期的日配额用尽，次日自动恢复，不算故障。
+				healthTracker.Clear(health.SourceFatal)
 				if err := sleepUntilNextDay(ctx); err != nil {
 					return err
 				}
